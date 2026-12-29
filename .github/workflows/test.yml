@@ -1,0 +1,10 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  json:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m json.tool 01pay-postman-collection.json > /dev/null

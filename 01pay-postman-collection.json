@@ -1,0 +1,1373 @@
+{
+  "info": {
+    "_postman_id": "1eb41492-35b9-4043-8202-5a5fd5002358",
+    "name": "01Pay API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Accept crypto payments with the 01Pay API.\n\n**Start here**\n\n1. In the dashboard open **API keys**, switch on **Test key** and create a key. You also get a signing secret for its webhooks.\n2. Open this collection, **Variables**, and paste the key into `api_key`.\n3. Send the requests of the first folder in order: a test payment is created, paid and read back. No money is involved.\n\nTo see the webhook, save your address in **Webhooks** in the dashboard, or put it into `callback_url` of the payment. To try a handler on your own computer, use the folder **Webhooks**: it sends a correctly signed event to any address you set, localhost included.\n\nWith a live key (`01p_live_…`) the same requests make real payments. Do not share or export the collection with your key in it.\n\nFull reference: https://app.01pay.io/docs"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{api_key}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// A request without a key counts as a suspicious one on our side, so it is stopped here.",
+          "if (pm.request.url.toString().includes('/v1/') && !/^01p_(live|test)_/.test(pm.variables.get('api_key') || '')) {",
+          "  throw new Error('Paste your API key into the collection variable \"api_key\" first.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://app.01pay.io",
+      "type": "string",
+      "description": "Gateway address"
+    },
+    {
+      "key": "api_key",
+      "value": "",
+      "type": "string",
+      "description": "Your key: 01p_test_… for test payments, 01p_live_… for real ones"
+    },
+    {
+      "key": "network",
+      "value": "tron",
+      "type": "string",
+      "description": "Network from GET /v1/coins (\"chain\")"
+    },
+    {
+      "key": "coin",
+      "value": "trc20/usdt",
+      "type": "string",
+      "description": "Coin from GET /v1/coins (\"ticker\")"
+    },
+    {
+      "key": "order_id",
+      "value": "",
+      "type": "string",
+      "description": "Filled in by the requests"
+    },
+    {
+      "key": "checkout_id",
+      "value": "",
+      "type": "string",
+      "description": "Filled in by the requests"
+    },
+    {
+      "key": "invoice_id",
+      "value": "",
+      "type": "string",
+      "description": "Filled in by the requests"
+    },
+    {
+      "key": "webhook_url",
+      "value": "http://localhost:3000/hooks/01pay",
+      "type": "string",
+      "description": "Your own handler, for the Webhooks folder"
+    },
+    {
+      "key": "webhook_secret",
+      "value": "",
+      "type": "string",
+      "description": "Signing secret your handler checks with (whsec_…)"
+    }
+  ],
+  "item": [
+    {
+      "name": "Test payment, step by step",
+      "id": "fee550ff-8a1c-4940-89f2-36d13bff6bd3",
+      "description": "Send in order with a test key, or run the whole folder.",
+      "item": [
+        {
+          "name": "1. List coins",
+          "id": "7487e3f5-26b9-41c4-8697-6519ce915972",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "pm.test('USDT is offered', () => pm.expect(pm.response.json().items.some((c) => c.coin === 'USDT')).to.eql(true));",
+                  "// The first USDT on the list is used below, unless the one set in the variables is offered.",
+                  "const list = pm.response.json().items, set = list.find((c) => c.chain === pm.collectionVariables.get('network') && c.ticker.toLowerCase() === String(pm.collectionVariables.get('coin')).toLowerCase()) || list.find((c) => c.coin === 'USDT');",
+                  "if (set) { pm.collectionVariables.set('network', set.chain); pm.collectionVariables.set('coin', set.ticker); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Coins that can be paid with right now. `chain` is the `network` and `ticker` is the `coin` of other requests.",
+            "url": {
+              "raw": "{{base_url}}/v1/coins",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "coins"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "2. Create a checkout",
+          "id": "2155cfe4-b5dd-460a-8fb2-442eb63cfd8a",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);",
+                  "pm.test('status is open', () => pm.expect(pm.response.json().status).to.eql('open'));",
+                  "pm.test('it is a test payment', () => pm.expect(pm.response.json().test).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "The buyer opens `pay_url` and picks a coin there.",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50,\n  \"description\": \"Pro plan, 1 month\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3. Pick a coin",
+          "id": "7c8e2324-41fa-47a7-86b0-ffa0f3150f75",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('invoice_id', pm.response.json().id);",
+                  "pm.test('status is pending', () => pm.expect(pm.response.json().status).to.eql('pending'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "What the buyer does on the payment page. Call it yourself when you show the coins on your own site (H2H).",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts/{{checkout_id}}/coin",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts",
+                "{{checkout_id}}",
+                "coin"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"network\": \"{{network}}\",\n  \"coin\": \"{{coin}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4. Pay it",
+          "id": "74090e1a-7f76-4559-8a52-131699c1bf13",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is paid', () => pm.expect(pm.response.json().status).to.eql('paid'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Test key only. Pretends the buyer paid. The `invoice.paid` webhook goes out within seconds. `result`: `paid` (default), `overpaid`, `partial`, `underpaid`, `expired`, `late`.",
+            "url": {
+              "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "test",
+                "payments",
+                "{{checkout_id}}"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"result\": \"paid\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "5. Read the checkout",
+          "id": "947389a4-5ff9-415f-8783-5765f44143f5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is paid', () => pm.expect(pm.response.json().status).to.eql('paid'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Always read the payment back like this before you ship: a redirect of the buyer is not proof of payment.",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts/{{checkout_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts",
+                "{{checkout_id}}"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Other test results",
+      "id": "6fabef40-d416-4975-8143-bf0c8ba0f140",
+      "description": "Each folder makes its own test payment and ends it in one way. Test key only.",
+      "item": [
+        {
+          "name": "Overpaid",
+          "id": "c427e04e-616d-42b9-8286-d50980412bcd",
+          "description": "More than due arrived. The webhook is invoice.paid.",
+          "item": [
+            {
+              "name": "Overpaid: new checkout",
+              "id": "9e7e4cb1-9bfd-4a4d-8069-5b4541b22995",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "A fresh test payment for this case.",
+                "url": {
+                  "raw": "{{base_url}}/v1/checkouts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "checkouts"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Overpaid: result",
+              "id": "8d5ef0d2-dbd2-4c5f-80da-f902b3b3af7f",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "pm.test('status is overpaid', () => pm.expect(pm.response.json().status).to.eql('overpaid'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "Test key only. More than due arrived. The webhook is invoice.paid.",
+                "url": {
+                  "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "test",
+                    "payments",
+                    "{{checkout_id}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"result\": \"overpaid\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Partly paid",
+          "id": "ed22b261-199f-4956-8138-debf4f514c83",
+          "description": "Half arrived, the buyer can still send the rest. The webhook is invoice.partial.",
+          "item": [
+            {
+              "name": "Partly paid: new checkout",
+              "id": "c91462dc-535e-4129-89c0-7dba19a7248e",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "A fresh test payment for this case.",
+                "url": {
+                  "raw": "{{base_url}}/v1/checkouts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "checkouts"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Partly paid: result",
+              "id": "e0caef70-f0be-4cc6-899a-215877c5164d",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "pm.test('status is partial', () => pm.expect(pm.response.json().status).to.eql('partial'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "Test key only. Half arrived, the buyer can still send the rest. The webhook is invoice.partial.",
+                "url": {
+                  "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "test",
+                    "payments",
+                    "{{checkout_id}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"result\": \"partial\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Expired",
+          "id": "3633f2c6-84d3-4711-85de-8dae0b63f4a6",
+          "description": "The time to pay ran out. The webhook is invoice.expired.",
+          "item": [
+            {
+              "name": "Expired: new checkout",
+              "id": "c607ab86-b7ca-4974-880b-7a0e98c4e86c",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "A fresh test payment for this case.",
+                "url": {
+                  "raw": "{{base_url}}/v1/checkouts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "checkouts"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Expired: result",
+              "id": "37db9cdd-a09e-442c-8497-3b63634de581",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "pm.test('status is expired', () => pm.expect(pm.response.json().status).to.eql('expired'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "Test key only. The time to pay ran out. The webhook is invoice.expired.",
+                "url": {
+                  "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "test",
+                    "payments",
+                    "{{checkout_id}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"result\": \"expired\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Late",
+          "id": "8c9b9893-4392-433c-86bc-90b65af4e5a7",
+          "description": "Money came after the order was cancelled. The webhook is invoice.late_payment: do not ship on it.",
+          "item": [
+            {
+              "name": "Late: new checkout",
+              "id": "0588e892-0411-44f3-8216-539b0ef982e7",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "A fresh test payment for this case.",
+                "url": {
+                  "raw": "{{base_url}}/v1/checkouts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "checkouts"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Late: result",
+              "id": "9a4862cf-3f63-4da4-8a0a-d56bd3be3e84",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "pm.test('status is late', () => pm.expect(pm.response.json().status).to.eql('late'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "Test key only. Money came after the order was cancelled. The webhook is invoice.late_payment: do not ship on it.",
+                "url": {
+                  "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "test",
+                    "payments",
+                    "{{checkout_id}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"result\": \"late\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Underpaid",
+          "id": "85cdaf93-e308-433f-8d9f-6135ce9f250a",
+          "description": "Closed with only part paid. The webhook is invoice.underpaid.",
+          "item": [
+            {
+              "name": "Underpaid: new checkout",
+              "id": "0c3dc4d0-c03e-45c8-8364-ad469661ac52",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "A fresh test payment for this case.",
+                "url": {
+                  "raw": "{{base_url}}/v1/checkouts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "checkouts"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Underpaid: result",
+              "id": "0c7df624-d5bc-417e-8c69-b6c761eed2b6",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                      "pm.test('status is underpaid_closed', () => pm.expect(pm.response.json().status).to.eql('underpaid_closed'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "description": "Test key only. Closed with only part paid. The webhook is invoice.underpaid.",
+                "url": {
+                  "raw": "{{base_url}}/v1/test/payments/{{checkout_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "test",
+                    "payments",
+                    "{{checkout_id}}"
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"result\": \"underpaid\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Checkouts",
+      "id": "529eabda-bae6-4679-8247-ff46609540bc",
+      "description": "The buyer picks the coin.",
+      "item": [
+        {
+          "name": "Create a checkout, all fields",
+          "id": "18393fac-d6b4-4bd4-8398-45608546529a",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "`order_id` is unique: the same one returns the same checkout. `coins` limits the choice (\"network:ticker\"), an empty list offers everything.",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 49.9,\n  \"description\": \"Pro plan, 1 month\",\n  \"coins\": [\n    \"{{network}}:{{coin}}\"\n  ],\n  \"success_url\": \"https://shop.example/thanks\",\n  \"cancel_url\": \"https://shop.example/cart\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get a checkout",
+          "id": "6e92781d-7a43-4deb-85c9-1ffede16daa7",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Current state, with the invoice for the picked coin.",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts/{{checkout_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts",
+                "{{checkout_id}}"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Invoices",
+      "id": "89fd1e92-3f1f-4de9-81dc-5d449717d6bd",
+      "description": "One coin, chosen by you. For a payment page of your own.",
+      "item": [
+        {
+          "name": "Create an invoice",
+          "id": "f55b184c-ca10-4247-8372-c0c8e7e182b9",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('invoice_id', pm.response.json().id);",
+                  "pm.test('status is pending', () => pm.expect(pm.response.json().status).to.eql('pending'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Returns the address and the exact amount to show to the buyer. Test invoices have no address.",
+            "url": {
+              "raw": "{{base_url}}/v1/invoices",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invoices"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_usd\": 50,\n  \"network\": \"{{network}}\",\n  \"coin\": \"{{coin}}\",\n  \"description\": \"Pro plan, 1 month\",\n  \"success_url\": \"https://shop.example/thanks\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get an invoice",
+          "id": "855fb147-c526-4573-8a3a-40adfd056157",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Current state.",
+            "url": {
+              "raw": "{{base_url}}/v1/invoices/{{invoice_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invoices",
+                "{{invoice_id}}"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "Find by order",
+          "id": "d3a30f21-f900-4f07-8f45-86650142307d",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "All invoices of one order.",
+            "url": {
+              "raw": "{{base_url}}/v1/invoices?order_id={{order_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invoices"
+              ],
+              "query": [
+                {
+                  "key": "order_id",
+                  "value": "{{order_id}}"
+                }
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "List invoices",
+          "id": "1e303bf5-867d-452e-8495-8f1c318b7c47",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Newest first. Add `status` to filter.",
+            "url": {
+              "raw": "{{base_url}}/v1/invoices?limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invoices"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "paid",
+                  "disabled": true
+                }
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Live key only",
+      "id": "ed090e87-89c7-4329-8509-76c815a58dbc",
+      "description": "Balance, deposit addresses and withdrawals. A test key gets 403 test_key here.",
+      "item": [
+        {
+          "name": "Balance",
+          "id": "66b07cde-d5a7-46cc-8408-23d57e3cf7b7",
+          "request": {
+            "method": "GET",
+            "description": "Needs the permission \"Read balance\".",
+            "url": {
+              "raw": "{{base_url}}/v1/balances",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "balances"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "Deposit address for a customer",
+          "id": "a323608f-b7bb-4673-81dc-e042498469a1",
+          "request": {
+            "method": "POST",
+            "description": "A permanent address of one customer. Turn on \"Deposit addresses\" in the dashboard first. `network`: `tron` or `evm`.",
+            "url": {
+              "raw": "{{base_url}}/v1/static-wallets",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "static-wallets"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"user-1024\",\n  \"network\": \"tron\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Deposits",
+          "id": "8f0a9e5c-719a-4ee8-8208-fe24a1af176e",
+          "request": {
+            "method": "GET",
+            "description": "Deposits of one customer.",
+            "url": {
+              "raw": "{{base_url}}/v1/static-wallets/deposits?customer_id=user-1024&limit=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "static-wallets",
+                "deposits"
+              ],
+              "query": [
+                {
+                  "key": "customer_id",
+                  "value": "user-1024"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "Saved withdrawal addresses",
+          "id": "cd246984-b8a0-4e76-8eb8-e27a86052259",
+          "request": {
+            "method": "GET",
+            "description": "Needs the permission \"Withdraw\". Addresses are added in the dashboard only.",
+            "url": {
+              "raw": "{{base_url}}/v1/addresses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "addresses"
+              ]
+            },
+            "header": []
+          },
+          "response": []
+        },
+        {
+          "name": "Request a withdrawal",
+          "id": "afc0de39-a97c-4153-8482-1b4c59fb91fd",
+          "request": {
+            "method": "POST",
+            "description": "Moves real money. Put the `id` of a saved address into `address_id`. The same `Idempotency-Key` never pays twice.",
+            "url": {
+              "raw": "{{base_url}}/v1/payouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payouts"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "payout-1001-change-me"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"address_id\": \"\",\n  \"coin\": \"USDT\",\n  \"amount_usd\": \"50.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "id": "a96a0d5c-815c-46db-834a-e16e2ccad4fa",
+      "description": "Try your handler without waiting for a payment, on your own computer too. Set `webhook_url` and `webhook_secret` in the variables.",
+      "item": [
+        {
+          "name": "Send a signed invoice.paid to your server",
+          "id": "cefec7e4-4094-43fe-839f-0a2378db302e",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.variables.get('webhook_secret');",
+                  "if (!secret) throw new Error('Put the signing secret into the collection variable \"webhook_secret\" first.');",
+                  "const ts = String(Math.floor(Date.now() / 1000)), id = 'evt_' + Array.from({ length: 20 }, () => Math.floor(Math.random() * 36).toString(36)).join('');",
+                  "pm.variables.set('_Event-Id', id); pm.variables.set('_Timestamp', ts);",
+                  "// The signature covers the exact bytes that are sent, so the variables in the body are filled in first.",
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "pm.request.body.update(body);",
+                  "pm.variables.set('_Signature', 'v1=' + require('crypto-js').HmacSHA256(ts + '.' + body, secret).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('your server answered 2xx', () => pm.expect(pm.response.code).to.be.within(200, 299));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Sent by Postman straight to `webhook_url`, signed with `webhook_secret` exactly as 01Pay signs. Your handler should answer 2xx. The invoice in it is made up, so a handler that reads the invoice back gets 404.",
+            "url": {
+              "raw": "{{webhook_url}}",
+              "host": [
+                "{{webhook_url}}"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-01Pay-Event-Id",
+                "value": "{{_Event-Id}}"
+              },
+              {
+                "key": "X-01Pay-Timestamp",
+                "value": "{{_Timestamp}}"
+              },
+              {
+                "key": "X-01Pay-Signature",
+                "value": "{{_Signature}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{_Event-Id}}\",\n  \"type\": \"invoice.paid\",\n  \"created\": 1766145600,\n  \"test\": true,\n  \"data\": {\n    \"id\": \"inv_testSample0000000001\",\n    \"order_id\": \"A-1001\",\n    \"checkout_id\": null,\n    \"status\": \"paid\",\n    \"amount_usd\": 50,\n    \"network\": \"tron\",\n    \"network_name\": \"TRON\",\n    \"coin\": \"USDT\",\n    \"ticker\": \"trc20/usdt\",\n    \"amount\": \"50.0\",\n    \"received\": \"50.0\",\n    \"credited_usd\": \"50.0\",\n    \"fee_usd\": \"0.2\",\n    \"net_usd\": \"49.8\",\n    \"test\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "auth": {
+        "type": "noauth"
+      }
+    }
+  ]
+}
