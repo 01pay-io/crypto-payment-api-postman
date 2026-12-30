@@ -6,5 +6,5 @@ jobs:
   json:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python3 -m json.tool 01pay-postman-collection.json > /dev/null
