@@ -933,6 +933,61 @@
           "response": []
         },
         {
+          "name": "Create a checkout, price in another currency",
+          "id": "c7383fa9-fb3e-4198-8aec-f923573dcb4a",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('order_id', 'PM-' + Date.now() + '-' + Math.floor(Math.random() * 1000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answered 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('checkout_id', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Send `price_amount` and `price_currency` instead of `amount_usd`. 01Pay converts the price at the current rate once, when the order is opened.",
+            "url": {
+              "raw": "{{base_url}}/v1/checkouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "checkouts"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"price_amount\": 1000,\n  \"price_currency\": \"CZK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Get a checkout",
           "id": "6e92781d-7a43-4deb-85c9-1ffede16daa7",
           "event": [
